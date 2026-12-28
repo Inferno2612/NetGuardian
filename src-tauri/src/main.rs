@@ -1,7 +1,11 @@
 // На релизной сборке Windows не открывать консольное окно вместе с GUI.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod advanced_guard;
 mod app_blocking;
+mod claude_guard;
+mod termination;
+mod wfp;
 
 // Алиас, чтобы весь остальной код ниже мог писать `core::vpn::...`,
 // `core::config::...` и т.д., как раньше, хотя эта логика теперь живёт
@@ -24,6 +28,7 @@ use crate::core::vpn::VpnStatus;
 pub(crate) struct AppState {
     pub(crate) config: Mutex<AppConfig>,
     pub(crate) traffic: Mutex<TrafficMonitor>,
+    pub(crate) advanced: advanced_guard::DiagnosticState,
     // tokio::sync::Mutex: SiteMonitor::tick() делает .await внутри, а guard
     // std::sync::Mutex нельзя держать через точку await (не Send).
     pub(crate) sites: AsyncMutex<SiteMonitor>,
@@ -168,6 +173,21 @@ fn is_autostart_set() -> bool {
     core::autostart::is_run_on_startup_set()
 }
 
+#[tauri::command]
+fn claude_set_snapshot_automation(
+    state: State<AppState>,
+    on_startup: bool,
+    interval_minutes: u64,
+) -> Result<(), String> {
+    if !core::config::is_valid_claude_snapshot_interval(interval_minutes) {
+        return Err("Недопустимый интервал диагностики".into());
+    }
+    let mut cfg = state.config.lock().unwrap();
+    cfg.claude_snapshot_on_startup = on_startup;
+    cfg.claude_snapshot_interval_minutes = interval_minutes;
+    core::config::save_config(&cfg).map_err(|e| e.to_string())
+}
+
 // ---------- Блокировка приложений ----------
 
 #[tauri::command]
@@ -190,6 +210,9 @@ fn blocked_apps_add(
         display_name,
         enabled: true,
         ifeo_enabled: false,
+        shutdown_profile: None,
+        wfp_enabled: false,
+        executable_paths: Vec::new(),
     });
     core::config::save_config(&cfg).map_err(|e| e.to_string())
 }
@@ -214,6 +237,66 @@ fn blocked_apps_set_enabled(
     let mut cfg = state.config.lock().unwrap();
     if let Some(a) = cfg.blocked_apps.iter_mut().find(|a| a.exe_name == exe_name) {
         a.enabled = enabled;
+    }
+    core::config::save_config(&cfg).map_err(|e| e.to_string())
+}
+
+fn discover_app_paths(app: &core::config::BlockedApp) -> Vec<String> {
+    let mut sys = sysinfo::System::new();
+    crate::termination::refresh_processes(&mut sys);
+    crate::wfp::discover_paths(&sys, app)
+}
+
+/// Включает сетевой WFP-карантин. Для первого включения приложение должно
+/// быть запущено: Windows сопоставляет правила с полным путём к .exe, а не
+/// с одним именем процесса. Для Claude используются только корни профиля.
+#[tauri::command]
+fn blocked_apps_set_wfp(
+    state: State<AppState>,
+    exe_name: String,
+    enabled: bool,
+) -> Result<(), String> {
+    if enabled && !core::elevation::is_admin() {
+        return Err("Для WFP-карантина перезапустите NetGuardian от имени администратора".into());
+    }
+
+    let app = state
+        .config
+        .lock()
+        .unwrap()
+        .blocked_apps
+        .iter()
+        .find(|app| app.exe_name.eq_ignore_ascii_case(&exe_name))
+        .cloned()
+        .ok_or_else(|| "Приложение не найдено".to_string())?;
+
+    let discovered = if enabled {
+        discover_app_paths(&app)
+    } else {
+        Vec::new()
+    };
+    let paths = crate::wfp::dedup_paths(
+        crate::wfp::existing_paths(&app)
+            .into_iter()
+            .chain(discovered.into_iter()),
+    )
+    .into_iter()
+    .filter(|path| std::path::Path::new(path).is_file())
+    .collect::<Vec<_>>();
+
+    if enabled && paths.is_empty() {
+        return Err("Запустите приложение при включённом VPN и повторите: нужен полный путь к его .exe для WFP".into());
+    }
+
+    let mut cfg = state.config.lock().unwrap();
+    let app = cfg
+        .blocked_apps
+        .iter_mut()
+        .find(|app| app.exe_name.eq_ignore_ascii_case(&exe_name))
+        .ok_or_else(|| "Приложение не найдено".to_string())?;
+    app.wfp_enabled = enabled;
+    if !paths.is_empty() {
+        app.executable_paths = paths;
     }
     core::config::save_config(&cfg).map_err(|e| e.to_string())
 }
@@ -414,6 +497,7 @@ fn main() {
     let state = AppState {
         config: Mutex::new(cfg),
         traffic: Mutex::new(TrafficMonitor::new()),
+        advanced: advanced_guard::DiagnosticState::default(),
         sites: AsyncMutex::new(SiteMonitor::new(site_urls)),
     };
 
@@ -444,6 +528,9 @@ fn main() {
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(crate::app_blocking::run_watcher(app_handle));
 
+            let diagnostic_handle = app.handle().clone();
+            tauri::async_runtime::spawn(crate::advanced_guard::run_monitor(diagnostic_handle));
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -461,12 +548,22 @@ fn main() {
             sites_remove,
             set_autostart,
             is_autostart_set,
+            claude_set_snapshot_automation,
             blocked_apps_list,
             blocked_apps_add,
             blocked_apps_remove,
             blocked_apps_set_enabled,
+            blocked_apps_set_wfp,
             blocked_apps_enable_ifeo,
             blocked_apps_disable_ifeo,
+            claude_guard::claude_diagnostic_snapshot,
+            advanced_guard::claude_advanced_snapshot,
+            advanced_guard::claude_latest_advanced_snapshot,
+            advanced_guard::claude_snapshot_history,
+            advanced_guard::claude_open_snapshots_folder,
+            claude_guard::claude_save_profile,
+            claude_guard::claude_simulate_shutdown,
+            claude_guard::claude_execute_shutdown,
             is_admin,
             relaunch_as_admin,
             blocked_domains_list,

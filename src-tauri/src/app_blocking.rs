@@ -21,8 +21,10 @@ use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+use sysinfo::{Pid, System};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::termination::{normalize, normalized_name, protected_pids, collect_tree, refresh_processes};
 
 use netguardian_core::config::BlockedApp;
 use netguardian_core::vpn::VpnState;
@@ -35,41 +37,9 @@ const VPN_RECHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// блокировка (завершение процессов) при этом НИКОГДА не приостанавливается.
 const NOTICE_COOLDOWN: Duration = Duration::from_secs(15);
 
-/// Системные процессы, которые вотчер не трогает ни при каких настройках
-/// (включая случай, когда пользователь по ошибке добавил их в список) —
-/// завершение любого из них ломает Windows или убивает все приложения
-/// рабочего стола разом, так как explorer.exe — родитель почти всех из них.
-const PROTECTED_NAMES: &[&str] = &[
-    "system.exe",
-    "registry.exe",
-    "smss.exe",
-    "csrss.exe",
-    "wininit.exe",
-    "winlogon.exe",
-    "services.exe",
-    "lsass.exe",
-    "svchost.exe",
-    "explorer.exe",
-    "dwm.exe",
-    "fontdrvhost.exe",
-];
-
 #[derive(Clone, Serialize)]
 struct NoticePayload {
     app_name: String,
-}
-
-fn normalize(name: &str) -> String {
-    let n = name.trim().to_lowercase();
-    if n.ends_with(".exe") {
-        n
-    } else {
-        format!("{n}.exe")
-    }
-}
-
-fn normalized_name(process: &Process) -> Option<String> {
-    process.name().to_str().map(normalize)
 }
 
 /// Дописывает строку в %APPDATA%\NetGuardian\blocker.log (с простой
@@ -139,75 +109,6 @@ pub fn show_block_notice(app: &AppHandle, display_name: &str) {
     }
 }
 
-/// Собирает множество PID, которые нельзя трогать: сам NetGuardian и вся
-/// цепочка его родителей (например, PowerShell/cargo при запуске через
-/// `cargo tauri dev`) — иначе блокировка такого процесса убила бы нас самих.
-fn protected_pids(sys: &System) -> HashSet<Pid> {
-    let mut protected = HashSet::new();
-    if let Ok(own) = sysinfo::get_current_pid() {
-        protected.insert(own);
-        let mut cur = sys.process(own).and_then(|p| p.parent());
-        while let Some(pid) = cur {
-            if !protected.insert(pid) {
-                break; // защита от циклов из-за повторного использования PID
-            }
-            cur = sys.process(pid).and_then(|p| p.parent());
-        }
-    }
-    for (pid, p) in sys.processes() {
-        if let Some(n) = normalized_name(p) {
-            if PROTECTED_NAMES.contains(&n.as_str()) {
-                protected.insert(*pid);
-            }
-        }
-    }
-    // Все потомки NetGuardian (в т.ч. msedgewebview2.exe, на которых
-    // держится наш интерфейс) — тоже не трогаем.
-    if let Ok(own) = sysinfo::get_current_pid() {
-        for (pid, _) in sys.processes() {
-            let mut cur = Some(*pid);
-            let mut hops = 0;
-            while let Some(c) = cur {
-                if c == own {
-                    protected.insert(*pid);
-                    break;
-                }
-                hops += 1;
-                if hops > 64 {
-                    break;
-                }
-                cur = sys.process(c).and_then(|p| p.parent());
-            }
-        }
-    }
-    protected
-}
-
-/// Все PID-ы из `seeds` плюс все их потомки (рекурсивно), кроме защищённых.
-/// Это и есть "дерево процессов приложения": Electron и подобные программы
-/// запускают рендереры, GPU-процессы и т.д., часто с другими именами .exe,
-/// и kill() по одному только имени оставляет такие "хвосты" работать.
-fn collect_tree(
-    seeds: &[Pid],
-    children: &HashMap<Pid, Vec<Pid>>,
-    protected: &HashSet<Pid>,
-) -> Vec<Pid> {
-    let mut visited: HashSet<Pid> = HashSet::new();
-    let mut order = Vec::new();
-    let mut stack: Vec<Pid> = seeds.to_vec();
-
-    while let Some(pid) = stack.pop() {
-        if protected.contains(&pid) || !visited.insert(pid) {
-            continue;
-        }
-        order.push(pid);
-        if let Some(kids) = children.get(&pid) {
-            stack.extend(kids.iter().copied());
-        }
-    }
-    order
-}
-
 /// Фоновый цикл процесс-вотчера. Запускается один раз в setup() через
 /// tauri::async_runtime::spawn и работает всё время жизни приложения.
 pub async fn run_watcher(app: AppHandle) {
@@ -221,6 +122,10 @@ pub async fn run_watcher(app: AppHandle) {
     // PID-ы, которые не удалось завершить и о которых уже написано в лог.
     let mut stuck_logged: HashSet<Pid> = HashSet::new();
     let mut ifeo_admin_warned = false;
+    let mut service_errors_logged: HashSet<String> = HashSet::new();
+    let mut wfp = crate::wfp::WfpController::default();
+    let mut last_wfp_error: Option<String> = None;
+    let mut wfp_path_warnings: HashSet<String> = HashSet::new();
 
     log_line("вотчер запущен");
 
@@ -245,7 +150,9 @@ pub async fn run_watcher(app: AppHandle) {
 
         let enabled: Vec<&BlockedApp> = blocked_apps.iter().filter(|a| a.enabled).collect();
         let any_ifeo = blocked_apps.iter().any(|a| a.ifeo_enabled);
+        let any_wfp = enabled.iter().any(|a| a.wfp_enabled);
         if enabled.is_empty() && !any_ifeo {
+            wfp.clear();
             continue;
         }
 
@@ -267,6 +174,34 @@ pub async fn run_watcher(app: AppHandle) {
             }
             vpn_connected = now_connected;
             last_vpn_check = Instant::now();
+
+            // WFP привязывается к полному пути. Пока приложение запущено,
+            // запоминаем актуальные пути (у MSIX Claude они меняются после
+            // обновления), не включая общих потомков node/python/cmd.
+            if any_wfp {
+                refresh_processes(&mut sys);
+                let mut config_changed = false;
+                {
+                    let mut cfg = state.config.lock().unwrap();
+                    for app_cfg in cfg.blocked_apps.iter_mut().filter(|a| a.enabled && a.wfp_enabled) {
+                        let discovered = crate::wfp::discover_paths(&sys, app_cfg);
+                        let paths = crate::wfp::dedup_paths(
+                            crate::wfp::existing_paths(app_cfg)
+                                .into_iter()
+                                .chain(discovered),
+                        );
+                        if paths != app_cfg.executable_paths {
+                            app_cfg.executable_paths = paths;
+                            config_changed = true;
+                        }
+                    }
+                    if config_changed {
+                        if let Err(error) = netguardian_core::config::save_config(&cfg) {
+                            log_line(&format!("WFP: не удалось сохранить пути приложений: {error}"));
+                        }
+                    }
+                }
+            }
 
             // IFEO-перехват активен только пока VPN выключен (см. ifeo::suspend_guard).
             if any_ifeo {
@@ -295,17 +230,89 @@ pub async fn run_watcher(app: AppHandle) {
             }
         }
 
+        // Сетевой карантин включаем до завершения процессов. При сбое
+        // транзакции прежний набор фильтров сохраняется, а процесс-вотчер
+        // продолжает работать как независимый второй барьер.
+        let should_arm_wfp = !vpn_connected && any_wfp;
+        let mut wfp_paths = Vec::new();
+        if should_arm_wfp {
+            for app_cfg in enabled.iter().filter(|a| a.wfp_enabled) {
+                let paths = crate::wfp::existing_paths(app_cfg);
+                if paths.is_empty() {
+                    if wfp_path_warnings.insert(app_cfg.exe_name.clone()) {
+                        log_line(&format!(
+                            "WFP для {}: нет доступного пути к .exe; запустите приложение при включённом VPN",
+                            app_cfg.display_name
+                        ));
+                    }
+                } else {
+                    wfp_path_warnings.remove(&app_cfg.exe_name);
+                    wfp_paths.extend(paths);
+                }
+            }
+        }
+        if !should_arm_wfp || !wfp_paths.is_empty() {
+            match wfp.sync(&wfp_paths) {
+                Ok(true) => {
+                    last_wfp_error = None;
+                    log_line(&format!(
+                        "WFP-карантин: {}, фильтров: {}",
+                        if should_arm_wfp { "включён" } else { "выключен" },
+                        wfp.active_filter_count()
+                    ));
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    if last_wfp_error.as_deref() != Some(error.as_str()) {
+                        log_line(&format!("WFP-карантин: {error}"));
+                        last_wfp_error = Some(error);
+                    }
+                }
+            }
+        }
+
         if vpn_connected || enabled.is_empty() {
             prev_seeds.clear();
             stuck_logged.clear();
             continue; // VPN включён (или нечего блокировать)
         }
 
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
-        );
+        // Профиль полного завершения сначала останавливает независимые службы.
+        // Их тип автозапуска не изменяется: после восстановления VPN пользователь
+        // может запустить Claude и службу штатно.
+        for app_cfg in enabled.iter() {
+            let Some(profile) = &app_cfg.shutdown_profile else {
+                continue;
+            };
+            for service_name in &profile.service_names {
+                if !netguardian_core::elevation::is_admin() {
+                    if service_errors_logged.insert(format!("admin:{service_name}")) {
+                        log_line(&format!(
+                            "служба {service_name}: нужны права администратора для остановки"
+                        ));
+                    }
+                    continue;
+                }
+                match crate::termination::stop_service(service_name) {
+                    Ok(true) => log_line(&format!("служба {service_name}: отправлен запрос остановки")),
+                    Ok(false) => {}
+                    Err(error) => {
+                        if service_errors_logged.insert(format!("{service_name}:{error}")) {
+                            log_line(&format!("служба {service_name}: ошибка остановки: {error}"));
+                        }
+                    }
+                }
+            }
+        }
+
+        refresh_processes(&mut sys);
+
+        let profile_service_names: Vec<String> = enabled
+            .iter()
+            .filter_map(|app_cfg| app_cfg.shutdown_profile.as_ref())
+            .flat_map(|profile| profile.service_names.iter().cloned())
+            .collect();
+        let active_service_pids = crate::termination::active_service_pids(&profile_service_names);
 
         // Карта "родитель → дети" на этот момент времени.
         let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
@@ -323,7 +330,18 @@ pub async fn run_watcher(app: AppHandle) {
             let Some(pname) = normalized_name(p) else {
                 continue;
             };
-            if let Some(matched) = enabled.iter().find(|a| normalize(&a.exe_name) == pname) {
+            if let Some(matched) = enabled.iter().find(|a| {
+                normalize(&a.exe_name) == pname
+                    || a.shutdown_profile
+                        .as_ref()
+                        .map(|profile| {
+                            profile
+                                .process_names
+                                .iter()
+                                .any(|name| normalize(name) == pname)
+                        })
+                        .unwrap_or(false)
+            }) {
                 seeds_by_app
                     .entry(matched.exe_name.as_str())
                     .or_default()
@@ -338,7 +356,20 @@ pub async fn run_watcher(app: AppHandle) {
                 continue;
             };
 
-            let targets = collect_tree(&seeds, &children, &protected);
+            let kill_descendants = app_cfg
+                .shutdown_profile
+                .as_ref()
+                .map(|profile| profile.kill_descendants)
+                .unwrap_or(true);
+            let targets = if kill_descendants {
+                collect_tree(&seeds, &children, &protected)
+            } else {
+                seeds
+                    .iter()
+                    .copied()
+                    .filter(|pid| !protected.contains(pid))
+                    .collect()
+            };
             if targets.is_empty() {
                 continue; // все совпавшие процессы оказались защищёнными
             }
@@ -378,6 +409,9 @@ pub async fn run_watcher(app: AppHandle) {
             let mut killed = 0usize;
             let mut failed: Vec<Pid> = Vec::new();
             for pid in &targets {
+                if active_service_pids.contains(pid) {
+                    continue; // Активную службу останавливаем только через SCM.
+                }
                 if let Some(p) = sys.process(*pid) {
                     if p.kill() {
                         killed += 1;

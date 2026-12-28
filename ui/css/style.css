@@ -263,7 +263,7 @@ code {
 .row:hover { background: var(--panel); }
 .row.head { color: var(--text-faint); font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; padding-top: 0; padding-bottom: 6px; }
 .row.head:hover { background: transparent; }
-.row-apps { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.2fr) 110px 110px 44px; }
+.row-apps { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.2fr) 100px 100px 80px 44px; }
 .row-sites { grid-template-columns: minmax(0, 2.4fr) 130px 60px 90px 90px 44px; }
 .row-adapters { grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) 110px; }
 .cell-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -275,14 +275,84 @@ code {
 }
 .empty { padding: 26px 10px; text-align: center; color: var(--text-faint); }
 
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
-.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; flex: none; white-space: nowrap; }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .badge.up { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .badge.down { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
 .badge.unknown { color: var(--text-faint); background: var(--panel-2); }
 
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 4px 0 18px; }
 .setting .title { font-weight: 600; }
+
+/* Диагностика Claude */
+.claude-scan-actions, .claude-profile-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.claude-profile-actions { margin-top: 14px; }
+.claude-guide { margin: 10px 0 14px; line-height: 1.5; }
+.claude-summary { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.claude-summary:empty { display: none; }
+.claude-automation { margin: 16px 0; padding: 14px 16px 4px; border: 1px solid var(--stroke); border-radius: var(--r-sm); background: var(--panel); }
+.claude-automation .setting { padding-bottom: 14px; }
+.claude-automation .setting .small { margin-top: 4px; max-width: 600px; line-height: 1.45; }
+.claude-automation-status { margin: 0; padding: 10px 0 12px; border-top: 1px solid var(--stroke); line-height: 1.5; }
+.claude-manual-snapshots { margin-top: 14px; border: 1px solid var(--stroke); border-radius: var(--r-sm); background: var(--panel); }
+.claude-manual-snapshots > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; cursor: pointer; font-weight: 600; list-style: none; }
+.claude-manual-snapshots > summary::-webkit-details-marker { display: none; }
+.claude-manual-snapshots > summary::after { content: "+"; color: var(--text-faint); font-size: 18px; font-weight: 400; }
+.claude-manual-snapshots[open] > summary::after { content: "−"; }
+.claude-manual-snapshots > summary small { margin-left: auto; color: var(--text-faint); font-weight: 400; }
+.claude-manual-snapshots > .claude-guide, .claude-manual-snapshots > .claude-summary, .claude-manual-snapshots > .claude-components { margin-left: 16px; margin-right: 16px; }
+.claude-latest-snapshot { margin-top: 18px; }
+.claude-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.claude-section-head h3 { margin: 0; }
+.claude-section-head .chip { flex: none; }
+.claude-components { max-height: 330px; overflow-y: auto; margin: 10px 0; }
+.claude-advanced { margin-top: 14px; }
+.claude-advanced:empty { display: none; }
+.claude-advanced-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--stroke); }
+.claude-advanced-section h3 { margin-bottom: 10px; }
+.claude-advanced-list { max-height: 460px; overflow-y: auto; padding-right: 4px; }
+.claude-records { display: flex; flex-direction: column; gap: 10px; }
+.claude-record { padding: 14px 16px; border: 1px solid var(--stroke); border-radius: var(--r-sm); background: var(--panel); }
+.claude-record-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.claude-record-title { min-width: 0; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.claude-record-title small { display: block; margin-top: 4px; color: var(--text-faint); font-size: 12px; font-weight: 400; line-height: 1.45; }
+.claude-record-tags { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; flex: none; }
+.claude-pid { display: inline-flex; align-items: center; min-height: 25px; padding: 3px 9px; border-radius: 999px; background: var(--panel-2); color: var(--text-dim); font-size: 12px; white-space: nowrap; }
+.claude-record-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.claude-detail { min-width: 0; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.025); }
+.claude-detail-wide { grid-column: 1 / -1; }
+.claude-detail-label { display: block; margin-bottom: 5px; color: var(--text-faint); font-size: 11px; font-weight: 600; letter-spacing: 0.45px; text-transform: uppercase; }
+.claude-detail-value, .claude-detail code { display: block; color: var(--text-dim); font-size: 12px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.claude-detail code { padding: 0; background: transparent; }
+.claude-protocol { display: inline-flex; margin-right: 9px; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); color: var(--accent); font-size: 11px; }
+.claude-snapshot-history { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--stroke); }
+.claude-snapshot-history .claude-section-head { margin-bottom: 12px; }
+.claude-snapshot-history .claude-section-head p { margin: 5px 0 0; }
+.claude-history-list { display: flex; flex-direction: column; gap: 9px; max-height: 560px; overflow-y: auto; padding-right: 4px; }
+.claude-history-entry { padding: 13px 15px; border: 1px solid var(--stroke); border-radius: var(--r-sm); background: var(--panel); }
+.claude-history-entry-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.claude-history-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 16px; margin-top: 11px; color: var(--text-dim); font-size: 12px; }
+.claude-history-metrics b { color: var(--text); font-weight: 600; }
+.claude-history-file { margin-top: 10px; color: var(--text-faint); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) {
+  .claude-record-head, .claude-history-entry-head { flex-direction: column; }
+  .claude-record-tags { justify-content: flex-start; }
+  .claude-record-grid, .claude-history-metrics { grid-template-columns: 1fr; }
+  .claude-detail-wide { grid-column: auto; }
+}
+.claude-evidence { white-space: normal; overflow-wrap: anywhere; font-size: 12px; line-height: 1.45; }
+.claude-evidence small { display: block; margin-top: 4px; color: var(--text-faint); }
+.claude-component { grid-template-columns: 34px minmax(150px, 1.1fr) 110px 90px minmax(180px, 2fr); }
+.claude-component-head { grid-template-columns: 34px minmax(150px, 1.1fr) 110px 90px minmax(180px, 2fr); }
+.claude-component .path { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+.claude-component input { accent-color: var(--accent); width: 16px; height: 16px; }
+.claude-options { display: flex; flex-direction: column; gap: 9px; padding: 12px 0 4px; }
+.check-option { display: flex; align-items: center; gap: 9px; color: var(--text-dim); line-height: 1.45; }
+.check-option input { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+.claude-action-result { margin-top: 12px; color: var(--text-dim); line-height: 1.55; white-space: pre-wrap; }
+.claude-action-result:empty { display: none; }
+.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* Как меня видят */
 .ip-hero { font-size: 40px; font-weight: 800; letter-spacing: -1px; margin: 4px 0 2px; }

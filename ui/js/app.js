@@ -256,9 +256,9 @@ const adminHint = $("adminHint");
 async function refreshAdminHint() {
   const isAdmin = await invoke("is_admin");
   if (isAdmin) {
-    adminHint.innerHTML = `<span class="chip ok">Запущено от администратора</span> Надёжный режим доступен.`;
+    adminHint.innerHTML = `<span class="chip ok">Запущено от администратора</span> IFEO и WFP доступны.`;
   } else {
-    adminHint.innerHTML = `<span class="chip bad">Без прав администратора</span> Надёжный режим недоступен. <button class="btn" id="relaunchAdminBtn" style="margin-left:6px">Перезапустить от администратора</button>`;
+    adminHint.innerHTML = `<span class="chip bad">Без прав администратора</span> IFEO и WFP недоступны. <button class="btn" id="relaunchAdminBtn" style="margin-left:6px">Перезапустить от администратора</button>`;
     $("relaunchAdminBtn").addEventListener("click", async () => {
       try {
         await invoke("relaunch_as_admin");
@@ -272,6 +272,8 @@ async function refreshAdminHint() {
 
 async function refreshApps() {
   const apps = await invoke("blocked_apps_list");
+  refreshClaudeProfileStatus(apps);
+  renderClaudeAutomationStatus(apps);
   const active = apps.filter((a) => a.enabled).length;
   $("chipApps").textContent = `Под блокировкой: ${active}`;
   $("appsCount").textContent = apps.length ? `Всего: ${apps.length}, активно: ${active}` : "";
@@ -280,7 +282,7 @@ async function refreshApps() {
     appsList.innerHTML = `<div class="empty">Список пуст. Добавьте приложение, которое нельзя запускать без VPN.</div>`;
     return;
   }
-  appsList.innerHTML = `<div class="row row-apps head"><span>Приложение</span><span>Файл</span><span>Простая</span><span>Надёжная</span><span></span></div>`;
+  appsList.innerHTML = `<div class="row row-apps head"><span>Приложение</span><span>Файл</span><span>Простая</span><span>Надёжная</span><span title="Сетевой карантин Windows Filtering Platform">WFP</span><span></span></div>`;
   apps.forEach((a) => {
     const row = document.createElement("div");
     row.className = "row row-apps";
@@ -289,6 +291,7 @@ async function refreshApps() {
       <span class="cell-dim">${esc(a.exe_name)}</span>
       <label class="switch"><input type="checkbox" data-toggle="${esc(a.exe_name)}" ${a.enabled ? "checked" : ""} /><span></span></label>
       <label class="switch"><input type="checkbox" data-ifeo="${esc(a.exe_name)}" ${a.ifeo_enabled ? "checked" : ""} /><span></span></label>
+      <label class="switch" title="Сетевой карантин при отключении VPN"><input type="checkbox" data-wfp="${esc(a.exe_name)}" ${a.wfp_enabled ? "checked" : ""} /><span></span></label>
       <button class="btn icon danger-hover" title="Удалить" data-remove-app="${esc(a.exe_name)}">${TRASH_SVG}</button>`;
     appsList.appendChild(row);
   });
@@ -310,6 +313,21 @@ async function refreshApps() {
           await invoke("blocked_apps_disable_ifeo", { exeName: chk.dataset.ifeo });
           toast("Надёжная блокировка выключена");
         }
+      } catch (e) {
+        chk.checked = !chk.checked;
+        toast(String(e));
+      }
+    });
+  });
+
+  appsList.querySelectorAll("[data-wfp]").forEach((chk) => {
+    chk.addEventListener("change", async () => {
+      try {
+        await invoke("blocked_apps_set_wfp", { exeName: chk.dataset.wfp, enabled: chk.checked });
+        toast(chk.checked
+          ? "WFP-карантин настроен: правила активируются при отключении VPN"
+          : "WFP-карантин выключен");
+        refreshApps();
       } catch (e) {
         chk.checked = !chk.checked;
         toast(String(e));
@@ -343,6 +361,500 @@ async function addApp() {
 $("addAppBtn").addEventListener("click", addApp);
 $("appDisplayInput").addEventListener("keydown", (e) => { if (e.key === "Enter") addApp(); });
 $("appExeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") addApp(); });
+
+// ---------- Диагностика и полное завершение Claude ----------
+let claudeRunningSnapshot = null;
+let claudeClosedSnapshot = null;
+let claudeAdvancedSnapshot = null;
+let claudeAdvancedBusy = false;
+const claudeAutomation = { onStartup: true, intervalMinutes: 15, wfpReady: false };
+
+function claudeTriggerLabel(trigger) {
+  if (trigger === "startup") return "при запуске NetGuardian";
+  if (trigger === "schedule") return "по расписанию";
+  return "вручную";
+}
+
+function setClaudeAdvancedBusy(busy, trigger = "manual") {
+  claudeAdvancedBusy = busy;
+  const button = $("claudeAdvancedScan");
+  [$("claudeScanRunning"), $("claudeScanClosed"), button].forEach((item) => { item.disabled = busy; });
+  button.textContent = busy ? "Наблюдение 15 с…" : "Глубокий снимок · наблюдение 15 с";
+  if (busy) {
+    $("claudeAdvancedMeta").textContent = `Наблюдение · ${claudeTriggerLabel(trigger)}`;
+    $("claudeAdvancedResults").innerHTML = '<div class="empty">Идёт read-only-наблюдение. Можно обычно пользоваться Claude или закрыть его крестиком.</div>';
+  }
+}
+
+function renderClaudeAutomationStatus(apps = null) {
+  if (apps) {
+    claudeAutomation.wfpReady = apps.some((app) =>
+      claudeName(app.exe_name) === "claude.exe" && app.enabled && app.wfp_enabled
+    );
+  }
+  const parts = [];
+  if (claudeAutomation.onStartup) parts.push("при запуске");
+  if (claudeAutomation.intervalMinutes > 0) {
+    const suffix = claudeAutomation.intervalMinutes === 60 ? "раз в час" : `раз в ${claudeAutomation.intervalMinutes} мин`;
+    parts.push(suffix);
+  }
+  const schedule = parts.length ? parts.join(" и ") : "автоматические снимки выключены";
+  $("claudeAutomationStatus").textContent = claudeAutomation.wfpReady
+    ? `WFP для Claude включён: ${schedule}. Результат не меняет правила блокировки.`
+    : `Автоматика настроена (${schedule}), но ожидает включения блокировки и WFP для Claude.`;
+}
+
+async function loadClaudeAutomationSettings() {
+  const cfg = await invoke("get_config");
+  claudeAutomation.onStartup = cfg.claude_snapshot_on_startup;
+  claudeAutomation.intervalMinutes = Number(cfg.claude_snapshot_interval_minutes);
+  $("claudeSnapshotOnStartup").checked = claudeAutomation.onStartup;
+  $("claudeSnapshotInterval").value = String(claudeAutomation.intervalMinutes);
+  renderClaudeAutomationStatus(cfg.blocked_apps);
+}
+
+async function saveClaudeAutomationSettings() {
+  const startup = $("claudeSnapshotOnStartup");
+  const interval = $("claudeSnapshotInterval");
+  startup.disabled = true;
+  interval.disabled = true;
+  try {
+    await invoke("claude_set_snapshot_automation", {
+      onStartup: startup.checked,
+      intervalMinutes: Number(interval.value),
+    });
+    claudeAutomation.onStartup = startup.checked;
+    claudeAutomation.intervalMinutes = Number(interval.value);
+    renderClaudeAutomationStatus();
+    toast("Настройки автоматической диагностики сохранены");
+  } catch (e) {
+    toast("Не удалось сохранить настройки: " + e);
+    await loadClaudeAutomationSettings();
+  } finally {
+    startup.disabled = false;
+    interval.disabled = false;
+  }
+}
+
+$("claudeSnapshotOnStartup").addEventListener("change", saveClaudeAutomationSettings);
+$("claudeSnapshotInterval").addEventListener("change", saveClaudeAutomationSettings);
+
+function claudeSnapshot() {
+  return claudeClosedSnapshot || claudeRunningSnapshot;
+}
+
+function claudeName(name) {
+  return String(name || "").trim().toLowerCase().replace(/\.exe$/, "") + ".exe";
+}
+
+function claudeTime(snapshot) {
+  return snapshot ? new Date(snapshot.captured_at * 1000).toLocaleTimeString("ru-RU") : "—";
+}
+
+function renderClaudeDiagnostic() {
+  const snapshot = claudeSnapshot();
+  const summary = $("claudeDiagSummary");
+  const list = $("claudeComponents");
+  if (!snapshot) return;
+
+  const chips = [];
+  if (claudeRunningSnapshot) {
+    chips.push(`<span class="chip">Запущен: ${claudeRunningSnapshot.processes.length} процессов · ${claudeTime(claudeRunningSnapshot)}</span>`);
+  }
+  if (claudeClosedSnapshot) {
+    chips.push(`<span class="chip">После крестика: ${claudeClosedSnapshot.processes.length} процессов · ${claudeTime(claudeClosedSnapshot)}</span>`);
+  }
+  if (snapshot.package) {
+    chips.push(`<span class="chip">Claude ${esc(snapshot.package.version)}</span>`);
+  }
+  summary.innerHTML = chips.join("");
+
+  const rows = [`
+    <div class="row claude-component-head head">
+      <span>Вкл.</span><span>Компонент</span><span>Тип</span><span>PID</span><span>Путь</span>
+    </div>`];
+
+  const processes = [...snapshot.processes].sort((a, b) => {
+    if (a.relation !== b.relation) return a.relation === "core" ? -1 : 1;
+    return a.name.localeCompare(b.name) || a.process_id - b.process_id;
+  });
+
+  processes.forEach((p) => {
+    const core = p.relation === "core";
+    const required = claudeName(p.name) === "claude.exe";
+    rows.push(`
+      <div class="row claude-component">
+        <input type="checkbox" ${core ? "data-claude-core" : "data-claude-helper"}
+          value="${esc(claudeName(p.name))}" checked ${required ? "disabled" : ""}
+          title="${core ? "Корневой процесс" : "Помощник включается только как потомок Claude"}" />
+        <span class="cell-dim" style="color:var(--text)">${esc(p.name)}</span>
+        <span>${core ? '<span class="badge up">ядро</span>' : '<span class="badge unknown">потомок</span>'}</span>
+        <span class="cell-dim">${p.process_id}</span>
+        <span class="cell-dim path" title="${esc(p.executable_path || "Путь недоступен")}">${esc(p.executable_path || "Путь недоступен")}</span>
+      </div>`);
+  });
+
+  snapshot.services.forEach((service) => {
+    rows.push(`
+      <div class="row claude-component">
+        <span></span>
+        <span class="cell-dim" style="color:var(--text)">${esc(service.name)}</span>
+        <span><span class="badge ${service.state === "running" ? "down" : "unknown"}">${esc(service.state)}</span></span>
+        <span class="cell-dim">${service.process_id || "—"}</span>
+        <span class="cell-dim path">Служба Windows</span>
+      </div>`);
+  });
+
+  if (!processes.length && !snapshot.services.length) {
+    rows.push(`<div class="empty">Активные компоненты Claude не найдены.</div>`);
+  }
+  list.innerHTML = rows.join("");
+
+  const serviceToggle = $("claudeIncludeService");
+  serviceToggle.disabled = snapshot.services.length === 0;
+  serviceToggle.checked = snapshot.services.length > 0;
+
+  const warnings = [...snapshot.warnings];
+  snapshot.virtual_machines.forEach((vm) => warnings.push(`HCS: ${vm}`));
+  if (warnings.length) {
+    $("claudeActionResult").textContent = warnings.join("\n");
+  }
+  $("claudeSaveProfile").disabled = false;
+}
+
+function advancedRelationBadge(relation) {
+  return relation === "confirmed"
+    ? '<span class="badge up">подтверждено</span>'
+    : '<span class="badge unknown">вероятно</span>';
+}
+
+function networkEndpoint(address, port) {
+  if (!address) return "—";
+  const value = String(address);
+  const host = value.includes(":") && !value.startsWith("[") ? `[${value}]` : value;
+  return `${host}:${port}`;
+}
+
+function renderClaudeAdvanced() {
+  const box = $("claudeAdvancedResults");
+  const result = claudeAdvancedSnapshot;
+  if (!result) {
+    $("claudeAdvancedMeta").textContent = "Ещё не запускался";
+    box.innerHTML = '<div class="empty">Результат появится здесь после 15-секундного наблюдения.</div>';
+    return;
+  }
+
+  $("claudeAdvancedMeta").textContent = `${claudeTime(result)} · ${claudeTriggerLabel(result.trigger)}`;
+  // Старые PID из ручных снимков не должны выглядеть как текущие процессы.
+  $("claudeManualSnapshots").open = false;
+
+  const chunks = [`
+    <div class="claude-summary">
+      <span class="chip">Наблюдение: ${result.observation_seconds} с</span>
+      <span class="chip">В начале: ${result.initial_process_count}</span>
+      <span class="chip">В конце: ${result.snapshot.processes.length}</span>
+      <span class="chip">Служб: ${result.services.length}</span>
+      <span class="chip">Событий: ${result.launch_events.length}</span>
+      <span class="chip">Соединений: ${result.connections.length}</span>
+    </div>
+    <p class="small">Результаты ниже только для просмотра. Они не изменяют профиль завершения и WFP.</p>`];
+
+  if (result.services.length) {
+    const cards = result.services.map((service) => {
+      const required = service.required_services.length ? `Зависит от: ${service.required_services.join(", ")}` : "Зависимостей нет";
+      const dependent = service.dependent_services.length ? `Зависимые: ${service.dependent_services.join(", ")}` : "Зависимых служб нет";
+      return `
+        <article class="claude-record">
+          <div class="claude-record-head">
+            <div class="claude-record-title">
+              <span>${esc(service.display_name || service.name)}</span>
+              <small>${esc(service.name)} · ${esc(service.state)} · ${esc(service.start_mode)}</small>
+            </div>
+            <div class="claude-record-tags">
+              ${advancedRelationBadge(service.relation)}
+              <span class="claude-pid">PID ${service.process_id || "—"}</span>
+            </div>
+          </div>
+          <div class="claude-record-grid">
+            <div class="claude-detail">
+              <span class="claude-detail-label">Основание связи</span>
+              <span class="claude-detail-value">${esc(service.evidence)}</span>
+            </div>
+            <div class="claude-detail">
+              <span class="claude-detail-label">Исполняемый файл</span>
+              <code>${esc(service.executable_path || "Путь недоступен")}</code>
+            </div>
+            <div class="claude-detail claude-detail-wide">
+              <span class="claude-detail-label">Зависимости</span>
+              <span class="claude-detail-value">${esc(required)}<br>${esc(dependent)}</span>
+            </div>
+          </div>
+        </article>`;
+    });
+    chunks.push(`<section class="claude-advanced-section"><h3>Службы и зависимости</h3><div class="claude-records claude-advanced-list">${cards.join("")}</div></section>`);
+  }
+
+  if (result.launch_events.length) {
+    const cards = result.launch_events.slice(0, 100).map((event) => `
+      <article class="claude-record">
+        <div class="claude-record-head">
+          <div class="claude-record-title">
+            <span>${esc(event.process_name)}</span>
+            <small>${esc(new Date(event.observed_at * 1000).toLocaleString("ru-RU"))}</small>
+          </div>
+          <div class="claude-record-tags">
+            ${advancedRelationBadge(event.relation)}
+            <span class="claude-pid">PID ${event.process_id}</span>
+          </div>
+        </div>
+        <div class="claude-record-grid">
+          <div class="claude-detail">
+            <span class="claude-detail-label">Доказательство</span>
+            <span class="claude-detail-value">${esc(event.evidence)}<br>Родительский PID: ${event.parent_process_id}</span>
+          </div>
+          <div class="claude-detail">
+            <span class="claude-detail-label">Исполняемый файл</span>
+            <code>${esc(event.executable_path || "Путь недоступен: процесс мог уже завершиться")}</code>
+          </div>
+        </div>
+      </article>`);
+    chunks.push(`<section class="claude-advanced-section"><h3>События запуска</h3><div class="claude-records claude-advanced-list">${cards.join("")}</div>${result.launch_events.length > 100 ? `<p class="small">Показаны первые 100 из ${result.launch_events.length}.</p>` : ""}</section>`);
+  }
+
+  if (result.connections.length) {
+    const cards = result.connections.slice(0, 100).map((connection) => `
+      <article class="claude-record">
+        <div class="claude-record-head">
+          <div class="claude-record-title">
+            <span><span class="claude-protocol">${esc(connection.protocol)}</span>${esc(connection.process_name)}</span>
+            <small>PID ${connection.owner_process_id} · ${esc(connection.state)}</small>
+          </div>
+          <div class="claude-record-tags">${advancedRelationBadge(connection.relation)}</div>
+        </div>
+        <div class="claude-record-grid">
+          <div class="claude-detail">
+            <span class="claude-detail-label">Локальный адрес</span>
+            <code>${esc(networkEndpoint(connection.local_address, connection.local_port))}</code>
+          </div>
+          <div class="claude-detail">
+            <span class="claude-detail-label">Удалённый адрес</span>
+            <code>${esc(networkEndpoint(connection.remote_address, connection.remote_port))}</code>
+          </div>
+        </div>
+      </article>`);
+    chunks.push(`<section class="claude-advanced-section"><h3>Сетевая активность связанных PID</h3><div class="claude-records claude-advanced-list">${cards.join("")}</div>${result.connections.length > 100 ? `<p class="small">Показаны первые 100 из ${result.connections.length}.</p>` : ""}</section>`);
+  }
+
+  if (!result.services.length && !result.launch_events.length && !result.connections.length) {
+    chunks.push('<div class="empty">Дополнительных связанных служб, событий запуска и соединений не найдено.</div>');
+  }
+
+  const warnings = [...result.warnings, ...result.snapshot.warnings];
+  result.snapshot.virtual_machines.forEach((vm) => warnings.push(`HCS: ${vm}`));
+  if (warnings.length) chunks.push(`<div class="claude-action-result">${esc(warnings.join("\n"))}</div>`);
+  box.innerHTML = chunks.join("");
+}
+
+function renderClaudeSnapshotHistory(entries) {
+  const box = $("claudeSnapshotHistory");
+  if (!entries.length) {
+    box.innerHTML = '<div class="empty">Сохранённых снимков пока нет.</div>';
+    return;
+  }
+  const cards = entries.slice(0, 20).map((entry) => {
+    const status = entry.has_activity
+      ? '<span class="badge down">есть активность</span>'
+      : '<span class="badge up">без активности</span>';
+    return `
+      <article class="claude-history-entry">
+        <div class="claude-history-entry-head">
+          <div class="claude-record-title">
+            <span>${esc(new Date(entry.captured_at * 1000).toLocaleString("ru-RU"))}</span>
+            <small>${esc(claudeTriggerLabel(entry.trigger))}</small>
+          </div>
+          ${status}
+        </div>
+        <div class="claude-history-metrics">
+          <span>Процессов в конце: <b>${entry.final_process_count}</b></span>
+          <span>Событий запуска: <b>${entry.launch_event_count}</b></span>
+          <span>Соединений: <b>${entry.connection_count}</b></span>
+          <span>Активных служб: <b>${entry.running_service_count} / ${entry.service_count}</b></span>
+        </div>
+        <div class="claude-history-file" title="${esc(entry.file_name)}">${esc(entry.file_name)}</div>
+      </article>`;
+  });
+  if (entries.length > 20) {
+    cards.push(`<p class="small">Показаны последние 20 из ${entries.length}. Остальные JSON-файлы находятся в папке снимков.</p>`);
+  }
+  box.innerHTML = cards.join("");
+}
+
+async function loadClaudeSnapshotHistory() {
+  const entries = await invoke("claude_snapshot_history");
+  renderClaudeSnapshotHistory(entries);
+}
+
+$("claudeOpenSnapshotsFolder").addEventListener("click", async () => {
+  try {
+    await invoke("claude_open_snapshots_folder");
+  } catch (e) {
+    toast("Не удалось открыть папку: " + e);
+  }
+});
+
+async function scanClaudeAdvanced() {
+  if (claudeAdvancedBusy) return;
+  setClaudeAdvancedBusy(true, "manual");
+  try {
+    claudeAdvancedSnapshot = await invoke("claude_advanced_snapshot");
+    renderClaudeAdvanced();
+    await loadClaudeSnapshotHistory();
+    toast("Глубокий снимок готов");
+  } catch (e) {
+    renderClaudeAdvanced();
+    toast("Ошибка глубокой диагностики: " + e);
+  } finally {
+    setClaudeAdvancedBusy(false);
+  }
+}
+
+$("claudeAdvancedScan").addEventListener("click", scanClaudeAdvanced);
+
+async function loadLatestClaudeAdvanced() {
+  claudeAdvancedSnapshot = await invoke("claude_latest_advanced_snapshot");
+  renderClaudeAdvanced();
+}
+
+window.__TAURI__.event.listen("claude-advanced-started", (event) => {
+  setClaudeAdvancedBusy(true, event.payload);
+});
+
+window.__TAURI__.event.listen("claude-advanced-snapshot", async (event) => {
+  claudeAdvancedSnapshot = event.payload;
+  setClaudeAdvancedBusy(false);
+  renderClaudeAdvanced();
+  await loadClaudeSnapshotHistory();
+  toast("Автоматический глубокий снимок готов");
+});
+
+window.__TAURI__.event.listen("claude-advanced-error", (event) => {
+  setClaudeAdvancedBusy(false);
+  renderClaudeAdvanced();
+  toast("Ошибка автоматической диагностики: " + event.payload);
+});
+
+async function scanClaude(kind) {
+  if (claudeAdvancedBusy) return;
+  const button = kind === "running" ? $("claudeScanRunning") : $("claudeScanClosed");
+  const other = kind === "running" ? $("claudeScanClosed") : $("claudeScanRunning");
+  button.disabled = true;
+  other.disabled = true;
+  const original = button.textContent;
+  button.textContent = "Сканирование…";
+  try {
+    const snapshot = await invoke("claude_diagnostic_snapshot");
+    if (kind === "running") {
+      claudeRunningSnapshot = snapshot;
+      claudeClosedSnapshot = null;
+    } else {
+      claudeClosedSnapshot = snapshot;
+    }
+    $("claudeActionResult").textContent = "";
+    $("claudeManualSnapshots").open = true;
+    renderClaudeDiagnostic();
+  } catch (e) {
+    toast("Ошибка диагностики: " + e);
+  } finally {
+    button.textContent = original;
+    button.disabled = claudeAdvancedBusy;
+    other.disabled = claudeAdvancedBusy;
+  }
+}
+
+$("claudeScanRunning").addEventListener("click", () => scanClaude("running"));
+$("claudeScanClosed").addEventListener("click", () => scanClaude("closed"));
+
+$("claudeSaveProfile").addEventListener("click", async () => {
+  const snapshot = claudeSnapshot();
+  if (!snapshot) return;
+  const processNames = new Set(["claude.exe"]);
+  document.querySelectorAll("[data-claude-core]:checked").forEach((input) => processNames.add(claudeName(input.value)));
+  const approvedHelpers = [...document.querySelectorAll("[data-claude-helper]:checked")].map((input) => claudeName(input.value));
+  const serviceNames = $("claudeIncludeService").checked && !$("claudeIncludeService").disabled ? ["CoworkVMService"] : [];
+  try {
+    await invoke("claude_save_profile", {
+      request: {
+        process_names: [...processNames],
+        service_names: serviceNames,
+        approved_helpers: [...new Set(approvedHelpers)],
+        package_family: snapshot.package ? snapshot.package.family : null,
+        kill_descendants: $("claudeIncludeDescendants").checked,
+      },
+    });
+    toast("Индивидуальный профиль Claude сохранён и включён");
+    await refreshApps();
+  } catch (e) {
+    toast(String(e));
+  }
+});
+
+function shutdownPlanText(plan) {
+  const processNames = [...new Set(plan.processes.map((p) => `${p.name} (${p.process_id})`))];
+  const lines = [
+    `Симуляция: процессов — ${plan.processes.length}, активных служб — ${plan.services.length}.`,
+    processNames.length ? `Процессы: ${processNames.join(", ")}` : "Активные процессы профиля не найдены.",
+  ];
+  if (plan.services.length) lines.push(`Службы: ${plan.services.map((s) => `${s.name} [${s.state}]`).join(", ")}`);
+  if (plan.requires_admin) lines.push("Для реальной остановки службы нужен запуск от администратора.");
+  if (plan.warnings.length) lines.push(...plan.warnings);
+  lines.push("Симуляция ничего не завершила и не остановила.");
+  return lines.join("\n");
+}
+
+$("claudeSimulate").addEventListener("click", async () => {
+  try {
+    const plan = await invoke("claude_simulate_shutdown");
+    $("claudeActionResult").textContent = shutdownPlanText(plan);
+  } catch (e) {
+    toast(String(e));
+  }
+});
+
+$("claudeExecute").addEventListener("click", async () => {
+  const confirmed = window.confirm(
+    "Завершить все процессы Claude и остановить CoworkVMService по сохранённому профилю? Сохраните работу в Claude перед продолжением."
+  );
+  if (!confirmed) return;
+  try {
+    const report = await invoke("claude_execute_shutdown");
+    const lines = [
+      `Завершено процессов: ${report.terminated_processes.length}. Остановлено служб: ${report.stopped_services.length}.`,
+      report.remaining.length ? `Осталось процессов: ${report.remaining.length}. Проверьте журнал и права администратора.` : "Контрольная проверка: процессы профиля не обнаружены.",
+    ];
+    if (report.errors.length) lines.push(...report.errors);
+    $("claudeActionResult").textContent = lines.join("\n");
+  } catch (e) {
+    toast(String(e));
+  }
+});
+
+function refreshClaudeProfileStatus(apps) {
+  const app = apps.find((item) => claudeName(item.exe_name) === "claude.exe" && item.shutdown_profile);
+  const chip = $("claudeProfileStatus");
+  if (!app) {
+    chip.textContent = "Профиль не сохранён";
+    chip.classList.remove("ok");
+    $("claudeSimulate").disabled = true;
+    $("claudeExecute").disabled = true;
+    return;
+  }
+  const profile = app.shutdown_profile;
+  chip.textContent = `Профиль: ${profile.process_names.length} процесса, ${profile.service_names.length} служб`;
+  chip.classList.add("ok");
+  $("claudeSimulate").disabled = false;
+  $("claudeExecute").disabled = false;
+  $("claudeIncludeDescendants").checked = profile.kill_descendants;
+}
 
 // ---------- Блокировка доменов (временно отключена в разметке) ----------
 // Разметка вкладки закомментирована в index.html; код оставлен, чтобы
@@ -381,7 +893,7 @@ if ($("addDomainBtn")) {
 
 // ---------- Запуск ----------
 async function init() {
-  const steps = [loadInterfaces, loadSettings, refreshVpnStatus, refreshSites, trafficTick, refreshAdminHint, refreshApps, refreshDomains];
+  const steps = [loadInterfaces, loadSettings, refreshVpnStatus, refreshSites, trafficTick, refreshAdminHint, loadClaudeAutomationSettings, refreshApps, refreshDomains, loadLatestClaudeAdvanced, loadClaudeSnapshotHistory];
   for (const step of steps) {
     try { await step(); } catch (e) { console.error(step.name, e); }
   }

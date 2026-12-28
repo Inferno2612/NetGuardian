@@ -37,7 +37,7 @@
           Настройки
         </button>
       </nav>
-      <div class="nav-foot">NetGuardian 0.1</div>
+      <div class="nav-foot">NetGuardian 0.2</div>
     </aside>
 
     <!-- ===== Основная область ===== -->
@@ -125,6 +125,107 @@
             </p>
           </div>
 
+          <div class="card" id="claudeGuardCard">
+            <div class="card-head">
+              <h2>Claude — диагностика и полное завершение</h2>
+              <span class="chip" id="claudeProfileStatus">Профиль не сохранён</span>
+            </div>
+            <p class="muted" style="margin-top:0">
+              Снимки только читают состояние Windows. NetGuardian найдёт процессы Claude,
+              независимую службу Cowork и подтверждённых потомков, а вы решите, что сохранить
+              в индивидуальный профиль.
+            </p>
+            <div class="claude-scan-actions">
+              <button class="btn" id="claudeScanRunning">1. Снимок при запущенном Claude</button>
+              <button class="btn" id="claudeScanClosed">2. Снимок после закрытия крестиком</button>
+              <button class="btn" id="claudeAdvancedScan">Глубокий снимок · наблюдение 15 с</button>
+            </div>
+            <p class="small claude-guide">
+              Перед вторым снимком просто закройте окно Claude крестиком, не завершайте процессы
+              через Диспетчер задач и подождите 10–15 секунд.
+            </p>
+            <div class="claude-automation">
+              <div class="setting">
+                <div>
+                  <div class="title">Снимок при запуске NetGuardian</div>
+                  <div class="small">Автоматически запускать 15-секундную диагностику, если WFP для Claude включён.</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="claudeSnapshotOnStartup" /><span></span></label>
+              </div>
+              <div class="setting">
+                <div>
+                  <div class="title">Периодический мониторинг</div>
+                  <div class="small">Как часто повторять глубокий снимок, пока NetGuardian запущен.</div>
+                </div>
+                <select id="claudeSnapshotInterval" class="select">
+                  <option value="0">Выключено</option>
+                  <option value="5">Раз в 5 минут</option>
+                  <option value="15">Раз в 15 минут</option>
+                  <option value="30">Раз в 30 минут</option>
+                  <option value="60">Раз в час</option>
+                </select>
+              </div>
+              <p class="small claude-automation-status" id="claudeAutomationStatus"></p>
+            </div>
+            <details class="claude-manual-snapshots" id="claudeManualSnapshots" open>
+              <summary>
+                <span>Ручные снимки для настройки профиля</span>
+                <small>История, не текущее состояние</small>
+              </summary>
+              <p class="small claude-guide">
+                Здесь сохраняются результаты кнопок 1 и 2 со временем их создания.
+                Актуальный результат автоматической или ручной глубокой диагностики показан отдельно ниже.
+              </p>
+              <div id="claudeDiagSummary" class="claude-summary"></div>
+              <div id="claudeComponents" class="list claude-components">
+                <div class="empty">Снимок ещё не создан.</div>
+              </div>
+            </details>
+            <section class="claude-latest-snapshot">
+              <div class="claude-section-head">
+                <h3>Последний глубокий снимок</h3>
+                <span class="chip" id="claudeAdvancedMeta">Ещё не запускался</span>
+              </div>
+              <div id="claudeAdvancedResults" class="claude-advanced">
+                <div class="empty">Результат появится здесь после 15-секундного наблюдения.</div>
+              </div>
+            </section>
+            <section class="claude-snapshot-history">
+              <div class="claude-section-head">
+                <div>
+                  <h3>История снимков</h3>
+                  <p class="small">JSON-файлы сохраняются на этом компьютере и остаются после перезапуска.</p>
+                </div>
+                <button class="btn" id="claudeOpenSnapshotsFolder">Открыть папку</button>
+              </div>
+              <div id="claudeSnapshotHistory" class="claude-history-list">
+                <div class="empty">Сохранённых снимков пока нет.</div>
+              </div>
+            </section>
+            <div class="claude-options">
+              <label class="check-option">
+                <input type="checkbox" id="claudeIncludeDescendants" checked />
+                Завершать подтверждённых потомков Claude
+              </label>
+              <label class="check-option">
+                <input type="checkbox" id="claudeIncludeService" checked />
+                Останавливать CoworkVMService (нужны права администратора)
+              </label>
+            </div>
+            <div class="claude-profile-actions">
+              <button class="btn primary" id="claudeSaveProfile" disabled>Сохранить профиль</button>
+              <button class="btn" id="claudeSimulate">Симуляция</button>
+              <button class="btn danger" id="claudeExecute">Полное завершение сейчас</button>
+            </div>
+            <div id="claudeActionResult" class="claude-action-result"></div>
+            <p class="small" style="margin-bottom:0">
+              В профиле завершения хранятся только имена процессов и служб, без PID, аргументов
+              командной строки и содержимого файлов. При включённом WFP отдельно сохраняются
+              полные пути собственных .exe Claude. Посторонние node.exe, python.exe и cmd.exe
+              в список корней и сетевой карантин не добавляются.
+            </p>
+          </div>
+
           <div class="card">
             <h3>Режимы блокировки</h3>
             <p class="muted" style="margin:0 0 8px">
@@ -137,6 +238,12 @@
               Включается один раз с правами администратора. Для работы при включённом VPN
               NetGuardian должен быть запущен от администратора: он временно снимает перехват,
               пока VPN подключён.
+            </p>
+            <p class="muted" style="margin:0 0 8px">
+              <b>WFP-карантин</b> — Windows блокирует входящие и исходящие подключения
+              собственных .exe приложения по IPv4/IPv6, пока VPN отключён. Нужны права
+              администратора и полный путь к файлу: при первом включении запустите приложение.
+              Правила динамические и удаляются при восстановлении VPN или выходе NetGuardian.
             </p>
             <p class="muted" style="margin:0" id="adminHint"></p>
           </div>
