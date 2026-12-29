@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="332" height="54" viewBox="0 0 332 54" role="img" aria-label="Скачать NetGuardian для Windows x64">
+  <defs>
+    <linearGradient id="download-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#79c4ff"/>
+      <stop offset="1" stop-color="#9a9dff"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="331" height="53" rx="12" fill="url(#download-gradient)" stroke="#6686dc"/>
+  <g fill="none" stroke="#14264a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M31 16v15m-6-6 6 6 6-6M21 32v5h20v-5"/>
+  </g>
+  <text x="58" y="33" fill="#14264a" font-family="Segoe UI,Arial,sans-serif" font-size="17" font-weight="bold">Скачать для Windows x64</text>
+  <path fill="#14264a" d="M287 18l8-1v9h-8zm10-1.3 11-1.5V26h-11zM287 28h8v9l-8-1zm10 0h11v10.8l-11-1.5z"/>
+</svg>
