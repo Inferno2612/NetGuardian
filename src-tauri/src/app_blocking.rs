@@ -24,7 +24,9 @@ use serde::Serialize;
 use sysinfo::{Pid, System};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use crate::termination::{normalize, normalized_name, protected_pids, collect_tree, refresh_processes};
+use crate::termination::{
+    collect_tree, normalize, normalized_name, protected_pids, refresh_processes,
+};
 
 use netguardian_core::config::BlockedApp;
 use netguardian_core::vpn::VpnState;
@@ -183,7 +185,11 @@ pub async fn run_watcher(app: AppHandle) {
                 let mut config_changed = false;
                 {
                     let mut cfg = state.config.lock().unwrap();
-                    for app_cfg in cfg.blocked_apps.iter_mut().filter(|a| a.enabled && a.wfp_enabled) {
+                    for app_cfg in cfg
+                        .blocked_apps
+                        .iter_mut()
+                        .filter(|a| a.enabled && a.wfp_enabled)
+                    {
                         let discovered = crate::wfp::discover_paths(&sys, app_cfg);
                         let paths = crate::wfp::dedup_paths(
                             crate::wfp::existing_paths(app_cfg)
@@ -197,7 +203,9 @@ pub async fn run_watcher(app: AppHandle) {
                     }
                     if config_changed {
                         if let Err(error) = netguardian_core::config::save_config(&cfg) {
-                            log_line(&format!("WFP: не удалось сохранить пути приложений: {error}"));
+                            log_line(&format!(
+                                "WFP: не удалось сохранить пути приложений: {error}"
+                            ));
                         }
                     }
                 }
@@ -217,7 +225,11 @@ pub async fn run_watcher(app: AppHandle) {
                             Ok(true) => log_line(&format!(
                                 "IFEO для {}: {}",
                                 a.exe_name,
-                                if want_active { "включён (VPN выключен)" } else { "приостановлен (VPN включён)" }
+                                if want_active {
+                                    "включён (VPN выключен)"
+                                } else {
+                                    "приостановлен (VPN включён)"
+                                }
                             )),
                             Ok(false) => {}
                             Err(e) => log_line(&format!("IFEO для {}: ошибка {e}", a.exe_name)),
@@ -257,7 +269,11 @@ pub async fn run_watcher(app: AppHandle) {
                     last_wfp_error = None;
                     log_line(&format!(
                         "WFP-карантин: {}, фильтров: {}",
-                        if should_arm_wfp { "включён" } else { "выключен" },
+                        if should_arm_wfp {
+                            "включён"
+                        } else {
+                            "выключен"
+                        },
                         wfp.active_filter_count()
                     ));
                 }
@@ -294,7 +310,9 @@ pub async fn run_watcher(app: AppHandle) {
                     continue;
                 }
                 match crate::termination::stop_service(service_name) {
-                    Ok(true) => log_line(&format!("служба {service_name}: отправлен запрос остановки")),
+                    Ok(true) => log_line(&format!(
+                        "служба {service_name}: отправлен запрос остановки"
+                    )),
                     Ok(false) => {}
                     Err(error) => {
                         if service_errors_logged.insert(format!("{service_name}:{error}")) {

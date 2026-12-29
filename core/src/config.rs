@@ -97,6 +97,11 @@ pub struct AppConfig {
     #[serde(default)]
     pub sites: Vec<SiteEntry>,
 
+    /// Выбранный сервер ручного измерения скорости: "auto" или id из
+    /// встроенного списка speedtest. Неизвестные id безопасно заменяются на auto.
+    #[serde(default = "default_speedtest_endpoint")]
+    pub speedtest_endpoint: String,
+
     #[serde(default)]
     pub blocked_apps: Vec<BlockedApp>,
 
@@ -124,6 +129,10 @@ pub struct AppConfig {
     /// "Tunneling") и без этого списка ошибочно распознавался бы как VPN.
     #[serde(default = "default_vpn_adapter_exclude_hints")]
     pub vpn_adapter_exclude_hints: Vec<String>,
+}
+
+fn default_speedtest_endpoint() -> String {
+    "auto".into()
 }
 
 fn default_vpn_detection_order() -> Vec<String> {
@@ -163,6 +172,7 @@ impl Default for AppConfig {
             claude_snapshot_on_startup: true,
             claude_snapshot_interval_minutes: default_claude_snapshot_interval_minutes(),
             sites: Vec::new(),
+            speedtest_endpoint: default_speedtest_endpoint(),
             blocked_apps: Vec::new(),
             blocked_domains: Vec::new(),
             window_geometry: None,
@@ -253,6 +263,7 @@ mod tests {
         let cfg: AppConfig = serde_json::from_str("{}").expect("legacy config");
         assert!(cfg.claude_snapshot_on_startup);
         assert_eq!(cfg.claude_snapshot_interval_minutes, 15);
+        assert_eq!(cfg.speedtest_endpoint, "auto");
     }
 
     #[test]

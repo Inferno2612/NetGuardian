@@ -11,16 +11,15 @@ use std::ptr::{null, null_mut};
 use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterDeleteById0,
-    FwpmFreeMemory0, FwpmGetAppIdFromFileName0, FwpmTransactionAbort0,
-    FwpmTransactionBegin0, FwpmTransactionCommit0, FWP_ACTION_BLOCK,
-    FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_VALUE0, FWP_CONDITION_VALUE0_0,
-    FWP_MATCH_EQUAL, FWP_UINT64, FWP_VALUE0, FWP_VALUE0_0, FWPM_ACTION0,
-    FWPM_CONDITION_ALE_APP_ID, FWPM_FILTER0, FWPM_FILTER_CONDITION0,
-    FWPM_FILTER_FLAG_NONE, FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+    FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterDeleteById0, FwpmFreeMemory0,
+    FwpmGetAppIdFromFileName0, FwpmTransactionAbort0, FwpmTransactionBegin0,
+    FwpmTransactionCommit0, FWPM_ACTION0, FWPM_CONDITION_ALE_APP_ID, FWPM_FILTER0,
+    FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_NONE, FWPM_LAYER_ALE_AUTH_CONNECT_V4,
     FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_SESSION0, FWPM_SESSION_FLAG_DYNAMIC,
-    FWPM_SUBLAYER_UNIVERSAL,
+    FWPM_SUBLAYER_UNIVERSAL, FWP_ACTION_BLOCK, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE,
+    FWP_CONDITION_VALUE0, FWP_CONDITION_VALUE0_0, FWP_MATCH_EQUAL, FWP_UINT64, FWP_VALUE0,
+    FWP_VALUE0_0,
 };
 use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 
@@ -235,7 +234,10 @@ impl WfpController {
             let mut memory = app_id as *mut c_void;
             FwpmFreeMemory0(&mut memory);
         }
-        check(result, &format!("Не удалось добавить WFP-фильтр для {path}"))?;
+        check(
+            result,
+            &format!("Не удалось добавить WFP-фильтр для {path}"),
+        )?;
         Ok(filter_id)
     }
 
@@ -267,7 +269,9 @@ impl WfpController {
             for id in &self.active_filter_ids {
                 let result = unsafe { FwpmFilterDeleteById0(self.handle(), *id) };
                 if result != 0 && result != FWP_E_FILTER_NOT_FOUND {
-                    return Err(format!("Не удалось удалить старый WFP-фильтр: 0x{result:08X}"));
+                    return Err(format!(
+                        "Не удалось удалить старый WFP-фильтр: 0x{result:08X}"
+                    ));
                 }
             }
 
@@ -295,7 +299,9 @@ impl WfpController {
             unsafe {
                 let _ = FwpmTransactionAbort0(self.handle());
             }
-            return Err(format!("Не удалось применить WFP-транзакцию: 0x{commit:08X}"));
+            return Err(format!(
+                "Не удалось применить WFP-транзакцию: 0x{commit:08X}"
+            ));
         }
 
         self.active_paths = desired;

@@ -51,7 +51,10 @@ fn read_message() -> io::Result<Option<Value>> {
         // Защита от аномально большого объявленного размера (повреждённый
         // или злонамеренный ввод) — настоящие сообщения этого протокола крошечные.
         if len > 10 * 1024 * 1024 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "сообщение слишком большое"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "сообщение слишком большое",
+            ));
         }
         let mut buf = vec![0u8; len];
         lock.read_exact(&mut buf)?;

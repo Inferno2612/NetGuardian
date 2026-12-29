@@ -13,10 +13,11 @@ mod wfp;
 // браузерного расширения — см. README).
 use netguardian_core as core;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tokio::sync::Mutex as AsyncMutex;
 
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 use crate::core::config::AppConfig;
 use crate::core::sites::SiteMonitor;
@@ -32,6 +33,38 @@ pub(crate) struct AppState {
     // tokio::sync::Mutex: SiteMonitor::tick() делает .await внутри, а guard
     // std::sync::Mutex нельзя держать через точку await (не Send).
     pub(crate) sites: AsyncMutex<SiteMonitor>,
+    speedtest: SpeedTestController,
+}
+
+#[derive(Default)]
+struct SpeedTestController {
+    running: AtomicBool,
+    cancellation: Mutex<Option<core::speedtest::SpeedTestCancellation>>,
+}
+
+impl SpeedTestController {
+    fn begin(&self) -> Result<core::speedtest::SpeedTestCancellation, String> {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return Err("Измерение скорости уже выполняется".into());
+        }
+        let cancellation = core::speedtest::SpeedTestCancellation::default();
+        *self.cancellation.lock().unwrap() = Some(cancellation.clone());
+        Ok(cancellation)
+    }
+
+    fn finish(&self) {
+        *self.cancellation.lock().unwrap() = None;
+        self.running.store(false, Ordering::Release);
+    }
+
+    fn cancel(&self) -> bool {
+        if let Some(cancellation) = self.cancellation.lock().unwrap().as_ref() {
+            cancellation.cancel();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 // ---------- Tauri-команды, вызываемые из UI (ui/js/app.js) ----------
@@ -102,6 +135,63 @@ fn traffic_snapshot(state: State<AppState>, interface: String) -> TrafficSnapsho
 #[tauri::command]
 async fn get_public_ip() -> Result<core::ip_info::PublicIpInfo, String> {
     core::ip_info::get_public_ip_info().await
+}
+
+#[tauri::command]
+fn get_app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command]
+fn open_releases(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    app.shell()
+        .open("https://github.com/Inferno2612/NetGuardian/releases", None)
+        .map_err(|error| format!("Не удалось открыть страницу релизов: {error}"))
+}
+
+#[tauri::command]
+fn speedtest_list_endpoints() -> Vec<core::speedtest::SpeedTestEndpoint> {
+    core::speedtest::endpoints()
+}
+
+#[tauri::command]
+fn speedtest_set_endpoint(state: State<AppState>, endpoint_id: String) -> Result<(), String> {
+    if !core::speedtest::is_valid_endpoint(&endpoint_id) {
+        return Err("Неизвестный сервер измерения".into());
+    }
+    let mut cfg = state.config.lock().unwrap();
+    cfg.speedtest_endpoint = endpoint_id;
+    core::config::save_config(&cfg).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn speedtest_start(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<core::speedtest::SpeedTestReport, String> {
+    let selection = state.config.lock().unwrap().speedtest_endpoint.clone();
+    let client = reqwest::Client::builder()
+        .user_agent(core::speedtest::USER_AGENT)
+        .connect_timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(12))
+        .pool_max_idle_per_host(6)
+        .build()
+        .map_err(|error| format!("Не удалось создать сетевой клиент: {error}"))?;
+    let cancellation = state.speedtest.begin()?;
+    let event_handle = app.clone();
+    let result =
+        core::speedtest::run_speed_test(&client, &selection, cancellation, move |progress| {
+            let _ = event_handle.emit("speedtest-progress", progress);
+        })
+        .await;
+    state.speedtest.finish();
+    result.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn speedtest_cancel(state: State<AppState>) -> bool {
+    state.speedtest.cancel()
 }
 
 #[tauri::command]
@@ -202,7 +292,11 @@ fn blocked_apps_add(
     display_name: String,
 ) -> Result<(), String> {
     let mut cfg = state.config.lock().unwrap();
-    if cfg.blocked_apps.iter().any(|a| a.exe_name.eq_ignore_ascii_case(&exe_name)) {
+    if cfg
+        .blocked_apps
+        .iter()
+        .any(|a| a.exe_name.eq_ignore_ascii_case(&exe_name))
+    {
         return Err("Это приложение уже в списке".into());
     }
     cfg.blocked_apps.push(core::config::BlockedApp {
@@ -499,6 +593,7 @@ fn main() {
         traffic: Mutex::new(TrafficMonitor::new()),
         advanced: advanced_guard::DiagnosticState::default(),
         sites: AsyncMutex::new(SiteMonitor::new(site_urls)),
+        speedtest: SpeedTestController::default(),
     };
 
     tauri::Builder::default()
@@ -542,6 +637,12 @@ fn main() {
             traffic_interfaces,
             traffic_snapshot,
             get_public_ip,
+            get_app_version,
+            open_releases,
+            speedtest_list_endpoints,
+            speedtest_set_endpoint,
+            speedtest_start,
+            speedtest_cancel,
             sites_tick,
             sites_list,
             sites_add,

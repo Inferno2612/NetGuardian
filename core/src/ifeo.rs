@@ -25,7 +25,8 @@ mod imp {
     use winreg::enums::*;
     use winreg::RegKey;
 
-    const IFEO_BASE: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
+    const IFEO_BASE: &str =
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
     const DEBUGGER_VALUE: &str = "Debugger";
     /// Своё значение-маркер, чтобы при включении/выключении точно узнавать,
     /// что Debugger поставлен именно нами, а не сторонним отладчиком/AV.
@@ -103,13 +104,11 @@ mod imp {
     pub fn suspend_guard(exe_name: &str) -> anyhow::Result<bool> {
         let exe_name = normalize_exe_name(exe_name);
         let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        let key = match hklm.open_subkey_with_flags(
-            format!(r"{IFEO_BASE}\{exe_name}"),
-            KEY_ALL_ACCESS,
-        ) {
-            Ok(k) => k,
-            Err(_) => return Ok(false),
-        };
+        let key =
+            match hklm.open_subkey_with_flags(format!(r"{IFEO_BASE}\{exe_name}"), KEY_ALL_ACCESS) {
+                Ok(k) => k,
+                Err(_) => return Ok(false),
+            };
         let is_ours = key
             .get_value::<String, _>(MARKER_VALUE)
             .map(|v| v == "1")
@@ -128,13 +127,11 @@ mod imp {
     pub fn resume_guard(exe_name: &str) -> anyhow::Result<bool> {
         let exe_name = normalize_exe_name(exe_name);
         let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        let key = match hklm.open_subkey_with_flags(
-            format!(r"{IFEO_BASE}\{exe_name}"),
-            KEY_ALL_ACCESS,
-        ) {
-            Ok(k) => k,
-            Err(_) => return Ok(false),
-        };
+        let key =
+            match hklm.open_subkey_with_flags(format!(r"{IFEO_BASE}\{exe_name}"), KEY_ALL_ACCESS) {
+                Ok(k) => k,
+                Err(_) => return Ok(false),
+            };
         let is_ours = key
             .get_value::<String, _>(MARKER_VALUE)
             .map(|v| v == "1")

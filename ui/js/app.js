@@ -164,6 +164,182 @@ $("refreshIp").addEventListener("click", async () => {
   }
 });
 
+// ---------- Измерение скорости ----------
+const speedTest = {
+  running: false,
+  endpoints: [],
+  selected: "auto",
+  activeEndpoint: null,
+  hasResult: false,
+};
+
+const SPEEDTEST_DEFAULT_NOTE = "Тест расходует трафик: ориентировочно до 48 МБ на загрузку и 24 МБ на отдачу. Скачанные данные не записываются на диск.";
+
+function speedtestEndpoint(id) {
+  return speedTest.endpoints.find((endpoint) => endpoint.id === id) || null;
+}
+
+function renderSpeedtestServer() {
+  const active = speedtestEndpoint(speedTest.activeEndpoint);
+  const selected = speedtestEndpoint(speedTest.selected);
+  if (active && (speedTest.running || speedTest.hasResult)) {
+    $("speedtestServerName").textContent = speedTest.selected === "auto" ? `Авто: ${active.location}` : active.location;
+    $("speedtestServerMeta").textContent = active.provider;
+  } else if (selected) {
+    $("speedtestServerName").textContent = selected.location;
+    $("speedtestServerMeta").textContent = selected.provider;
+  } else {
+    $("speedtestServerName").textContent = "Автоматически";
+    $("speedtestServerMeta").textContent = "Выберу сервер с минимальным ping";
+  }
+}
+
+function setSpeedtestStatus(text, kind = "") {
+  const chip = $("speedtestState");
+  chip.textContent = text;
+  chip.className = `chip${kind ? ` ${kind}` : ""}`;
+}
+
+function speedtestNumber(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return Number(value) >= 100 ? Number(value).toFixed(0) : Number(value).toFixed(1);
+}
+
+function clearSpeedtestMetrics() {
+  speedTest.activeEndpoint = null;
+  speedTest.hasResult = false;
+  $("speedtestPing").textContent = "—";
+  $("speedtestJitter").textContent = "мс · jitter —";
+  $("speedtestDownload").textContent = "—";
+  $("speedtestUpload").textContent = "—";
+  $("speedtestProgressBar").style.width = "0%";
+  $("speedtestPercent").textContent = "0%";
+}
+
+function setSpeedtestRunning(running) {
+  speedTest.running = running;
+  $("speedtestEndpoint").disabled = running;
+  $("speedtestStart").disabled = running;
+  $("speedtestStart").textContent = running ? "Измерение…" : "Измерить скорость";
+  $("speedtestCancel").hidden = !running;
+  $("speedtestCancel").disabled = false;
+  $("speedtestCancel").textContent = "Отменить";
+  $("speedtestProgress").hidden = !running && !speedTest.hasResult;
+  renderSpeedtestServer();
+}
+
+function renderSpeedtestProgress(event) {
+  speedTest.activeEndpoint = event.endpoint_id || speedTest.activeEndpoint;
+  $("speedtestStage").textContent = event.message || "Измерение…";
+  const percent = Math.max(0, Math.min(100, Number(event.percent) || 0));
+  $("speedtestPercent").textContent = `${percent}%`;
+  $("speedtestProgressBar").style.width = `${percent}%`;
+  if (event.ping_ms !== null && event.ping_ms !== undefined) {
+    $("speedtestPing").textContent = speedtestNumber(event.ping_ms);
+  }
+  if (event.jitter_ms !== null && event.jitter_ms !== undefined) {
+    $("speedtestJitter").textContent = `мс · jitter ${speedtestNumber(event.jitter_ms)}`;
+  }
+  if (event.download_mbps !== null && event.download_mbps !== undefined) {
+    $("speedtestDownload").textContent = speedtestNumber(event.download_mbps);
+  }
+  if (event.upload_mbps !== null && event.upload_mbps !== undefined) {
+    $("speedtestUpload").textContent = speedtestNumber(event.upload_mbps);
+  }
+  renderSpeedtestServer();
+}
+
+async function loadSpeedtest() {
+  const [endpoints, cfg] = await Promise.all([
+    invoke("speedtest_list_endpoints"),
+    invoke("get_config"),
+  ]);
+  speedTest.endpoints = endpoints;
+  speedTest.selected = cfg.speedtest_endpoint || "auto";
+  const select = $("speedtestEndpoint");
+  select.innerHTML = '<option value="auto">Автоматически · минимальный ping</option>';
+  endpoints.forEach((endpoint) => {
+    const option = document.createElement("option");
+    option.value = endpoint.id;
+    option.textContent = `${endpoint.location} — ${endpoint.provider.replace(" · LibreSpeed", "")}`;
+    select.appendChild(option);
+  });
+  if (speedTest.selected !== "auto" && !speedtestEndpoint(speedTest.selected)) {
+    speedTest.selected = "auto";
+    await invoke("speedtest_set_endpoint", { endpointId: "auto" });
+  }
+  select.value = speedTest.selected;
+  renderSpeedtestServer();
+}
+
+$("speedtestEndpoint").addEventListener("change", async (event) => {
+  const previous = speedTest.selected;
+  speedTest.selected = event.target.value;
+  clearSpeedtestMetrics();
+  $("speedtestProgress").hidden = true;
+  $("speedtestNote").textContent = SPEEDTEST_DEFAULT_NOTE;
+  setSpeedtestStatus("Готов к измерению");
+  renderSpeedtestServer();
+  try {
+    await invoke("speedtest_set_endpoint", { endpointId: speedTest.selected });
+  } catch (error) {
+    speedTest.selected = previous;
+    event.target.value = previous;
+    renderSpeedtestServer();
+    toast("Не удалось сохранить сервер: " + error);
+  }
+});
+
+$("speedtestStart").addEventListener("click", async () => {
+  if (speedTest.running) return;
+  clearSpeedtestMetrics();
+  setSpeedtestRunning(true);
+  setSpeedtestStatus("Измерение", "busy");
+  $("speedtestStage").textContent = "Подготовка…";
+  $("speedtestNote").textContent = "Не закрывайте NetGuardian: тест можно отменить в любой момент.";
+  try {
+    const report = await invoke("speedtest_start");
+    speedTest.activeEndpoint = report.endpoint.id;
+    speedTest.hasResult = true;
+    $("speedtestPing").textContent = speedtestNumber(report.ping_ms);
+    $("speedtestJitter").textContent = `мс · jitter ${speedtestNumber(report.jitter_ms)}`;
+    $("speedtestDownload").textContent = speedtestNumber(report.download_mbps);
+    $("speedtestUpload").textContent = speedtestNumber(report.upload_mbps);
+    $("speedtestProgressBar").style.width = "100%";
+    $("speedtestPercent").textContent = "100%";
+    $("speedtestStage").textContent = "Измерение завершено";
+    setSpeedtestStatus("Готово", "ok");
+    $("speedtestNote").textContent = `${report.endpoint.location} · ${report.endpoint.provider}. Получено ${(report.downloaded_bytes / 1e6).toFixed(1)} МБ, отправлено ${(report.uploaded_bytes / 1e6).toFixed(1)} МБ. Это скорость до выбранного ресурса через текущий маршрут, а не абсолютный предел всего интернет-канала.`;
+  } catch (error) {
+    const message = String(error);
+    const cancelled = message.toLowerCase().includes("отмен");
+    setSpeedtestStatus(cancelled ? "Отменено" : "Ошибка", cancelled ? "" : "bad");
+    $("speedtestNote").textContent = cancelled
+      ? "Измерение остановлено. Частичные результаты не сохранены."
+      : `Не удалось завершить измерение: ${message}. Попробуйте другой сервер из списка.`;
+    if (!cancelled) toast("Ошибка измерения: " + message);
+  } finally {
+    setSpeedtestRunning(false);
+  }
+});
+
+$("speedtestCancel").addEventListener("click", async () => {
+  const button = $("speedtestCancel");
+  button.disabled = true;
+  button.textContent = "Останавливаю…";
+  try {
+    await invoke("speedtest_cancel");
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = "Отменить";
+    toast("Не удалось отменить измерение: " + error);
+  }
+});
+
+window.__TAURI__.event.listen("speedtest-progress", (event) => {
+  renderSpeedtestProgress(event.payload);
+});
+
 // ---------- Сайты ----------
 const sitesList = $("sitesList");
 
@@ -221,12 +397,30 @@ $("siteUrlInput").addEventListener("keydown", (e) => { if (e.key === "Enter") ad
 const chkAutostart = $("chkAutostart");
 
 async function loadSettings() {
-  chkAutostart.checked = await invoke("is_autostart_set");
+  const [autostart, version] = await Promise.all([
+    invoke("is_autostart_set"),
+    invoke("get_app_version"),
+  ]);
+  chkAutostart.checked = autostart;
+  $("appVersion").textContent = version;
 }
 
 chkAutostart.addEventListener("change", async () => {
   await invoke("set_autostart", { enable: chkAutostart.checked });
   toast(chkAutostart.checked ? "Автозапуск включён" : "Автозапуск выключен");
+});
+
+$("checkUpdates").addEventListener("click", async () => {
+  const button = $("checkUpdates");
+  button.disabled = true;
+  try {
+    await invoke("open_releases");
+    toast("Страница релизов открыта в браузере");
+  } catch (error) {
+    toast("Не удалось открыть обновления: " + error);
+  } finally {
+    button.disabled = false;
+  }
 });
 
 $("showAdapters").addEventListener("click", async () => {
@@ -893,7 +1087,7 @@ if ($("addDomainBtn")) {
 
 // ---------- Запуск ----------
 async function init() {
-  const steps = [loadInterfaces, loadSettings, refreshVpnStatus, refreshSites, trafficTick, refreshAdminHint, loadClaudeAutomationSettings, refreshApps, refreshDomains, loadLatestClaudeAdvanced, loadClaudeSnapshotHistory];
+  const steps = [loadInterfaces, loadSettings, refreshVpnStatus, refreshSites, trafficTick, refreshAdminHint, loadClaudeAutomationSettings, refreshApps, refreshDomains, loadLatestClaudeAdvanced, loadClaudeSnapshotHistory, loadSpeedtest];
   for (const step of steps) {
     try { await step(); } catch (e) { console.error(step.name, e); }
   }

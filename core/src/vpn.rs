@@ -81,10 +81,7 @@ pub fn list_adapters() -> anyhow::Result<Vec<VpnAdapterInfo>> {
         while !cursor.is_null() {
             let entry = &*cursor;
 
-            let friendly_name = entry
-                .FriendlyName
-                .to_string()
-                .unwrap_or_default();
+            let friendly_name = entry.FriendlyName.to_string().unwrap_or_default();
             let description = entry.Description.to_string().unwrap_or_default();
             let oper_status: IF_OPER_STATUS = entry.OperStatus;
             let is_up = oper_status.0 == 1; // IfOperStatusUp = 1
@@ -127,7 +124,10 @@ pub fn find_vpn_adapter(
         .filter(|a| {
             let n = a.name.to_lowercase();
             let d = a.description.to_lowercase();
-            if lower_excludes.iter().any(|h| n.contains(h) || d.contains(h)) {
+            if lower_excludes
+                .iter()
+                .any(|h| n.contains(h) || d.contains(h))
+            {
                 return false;
             }
             lower_hints.iter().any(|h| n.contains(h) || d.contains(h))

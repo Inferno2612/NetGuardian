@@ -181,7 +181,7 @@ mod service_imp {
         CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
         QueryServiceStatusEx, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
         SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
-        SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
+        SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
     };
 
     fn wide(value: &str) -> Vec<u16> {
@@ -330,10 +330,7 @@ mod tests {
         let child = Pid::from_u32(11);
         let grandchild = Pid::from_u32(12);
         let protected = Pid::from_u32(13);
-        let children = HashMap::from([
-            (root, vec![child, protected]),
-            (child, vec![grandchild]),
-        ]);
+        let children = HashMap::from([(root, vec![child, protected]), (child, vec![grandchild])]);
         let targets = collect_tree(&[root], &children, &HashSet::from([protected]));
         assert_eq!(targets.len(), 3);
         assert!(targets.contains(&root));

@@ -369,7 +369,10 @@ fn advanced_snapshot() -> Result<AdvancedSnapshot, String> {
             } else {
                 (
                     "probable".to_string(),
-                    format!("Родительский PID {} связан с Claude", event.parent_process_id),
+                    format!(
+                        "Родительский PID {} связан с Claude",
+                        event.parent_process_id
+                    ),
                 )
             };
             process_names.insert(event.process_id, event.process_name.clone());
@@ -560,8 +563,12 @@ pub struct SnapshotHistoryEntry {
 
 fn snapshots_dir() -> Result<PathBuf, String> {
     let path = netguardian_core::config::config_dir().join("snapshots");
-    fs::create_dir_all(&path)
-        .map_err(|error| format!("Не удалось создать папку снимков {}: {error}", path.display()))?;
+    fs::create_dir_all(&path).map_err(|error| {
+        format!(
+            "Не удалось создать папку снимков {}: {error}",
+            path.display()
+        )
+    })?;
     Ok(path)
 }
 
@@ -721,9 +728,7 @@ pub async fn claude_advanced_snapshot(
 }
 
 #[tauri::command]
-pub fn claude_latest_advanced_snapshot(
-    state: State<'_, AppState>,
-) -> Option<AdvancedSnapshot> {
+pub fn claude_latest_advanced_snapshot(state: State<'_, AppState>) -> Option<AdvancedSnapshot> {
     state.advanced.latest.lock().unwrap().clone()
 }
 
@@ -831,6 +836,10 @@ mod tests {
             "launch_events": [],
             "connections": []
         });
-        assert!(history_entry(path, &active).expect("active history entry").has_activity);
+        assert!(
+            history_entry(path, &active)
+                .expect("active history entry")
+                .has_activity
+        );
     }
 }

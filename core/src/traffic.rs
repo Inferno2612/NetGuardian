@@ -162,7 +162,12 @@ impl TrafficMonitor {
     pub fn get_since_boot_bytes(&self, interface: &str) -> (u64, u64) {
         self.state
             .get(interface)
-            .map(|s| (s.last.recv.saturating_sub(s.boot.recv), s.last.sent.saturating_sub(s.boot.sent)))
+            .map(|s| {
+                (
+                    s.last.recv.saturating_sub(s.boot.recv),
+                    s.last.sent.saturating_sub(s.boot.sent),
+                )
+            })
             .unwrap_or((0, 0))
     }
 

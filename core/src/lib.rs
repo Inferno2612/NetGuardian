@@ -10,5 +10,6 @@ pub mod elevation;
 pub mod ifeo;
 pub mod ip_info;
 pub mod sites;
+pub mod speedtest;
 pub mod traffic;
 pub mod vpn;

@@ -14,7 +14,9 @@ use tauri::State;
 
 use netguardian_core::config::{BlockedApp, ShutdownProfile};
 
-use crate::termination::{query_service, refresh_processes, stop_service, target_pids, ServiceSnapshot};
+use crate::termination::{
+    query_service, refresh_processes, stop_service, target_pids, ServiceSnapshot,
+};
 use crate::AppState;
 
 const CLAUDE_EXE: &str = "claude.exe";
@@ -228,18 +230,15 @@ pub fn scan_claude() -> DiagnosticSnapshot {
 fn discover_claude_executable_paths() -> Vec<String> {
     let mut sys = System::new();
     refresh_processes(&mut sys);
-    let paths = sys
-        .processes()
-        .values()
-        .filter_map(|process| {
-            let name = crate::termination::normalize(&process.name().to_string_lossy());
-            if !CORE_PROCESSES.contains(&name.as_str()) {
-                return None;
-            }
-            let path = process.exe()?;
-            package_from_path(path)?;
-            Some(path.display().to_string())
-        });
+    let paths = sys.processes().values().filter_map(|process| {
+        let name = crate::termination::normalize(&process.name().to_string_lossy());
+        if !CORE_PROCESSES.contains(&name.as_str()) {
+            return None;
+        }
+        let path = process.exe()?;
+        package_from_path(path)?;
+        Some(path.display().to_string())
+    });
     crate::wfp::dedup_paths(paths)
 }
 
@@ -389,7 +388,9 @@ pub fn claude_execute_shutdown(state: State<AppState>) -> Result<ShutdownReport,
         .clone()
         .ok_or_else(|| "Профиль полного завершения не найден".to_string())?;
     if !profile.service_names.is_empty() && !netguardian_core::elevation::is_admin() {
-        return Err("Для остановки CoworkVMService перезапустите NetGuardian от администратора".into());
+        return Err(
+            "Для остановки CoworkVMService перезапустите NetGuardian от администратора".into(),
+        );
     }
 
     let mut errors = Vec::new();

@@ -37,7 +37,7 @@
           Настройки
         </button>
       </nav>
-      <div class="nav-foot">NetGuardian 0.2</div>
+      <div class="nav-foot">NetGuardian 0.3</div>
     </aside>
 
     <!-- ===== Основная область ===== -->
@@ -293,6 +293,66 @@
             </div>
             <div id="ipBody"><p class="muted">Нажмите «Обновить», чтобы узнать текущий IP и провайдера.</p></div>
           </div>
+
+          <div class="card speedtest-card">
+            <div class="card-head">
+              <div>
+                <div class="speedtest-title">
+                  <h2>Скорость соединения</h2>
+                  <span class="beta-badge" title="Функция пока тестируется">BETA</span>
+                </div>
+                <div class="sub">Проверка текущего маршрута до выбранного сервера.</div>
+              </div>
+              <span class="chip" id="speedtestState">Готов к измерению</span>
+            </div>
+
+            <div class="speedtest-server-picker">
+              <div class="speedtest-selected-server">
+                <span class="speedtest-server-led"></span>
+                <div>
+                  <span class="speedtest-label">Сервер измерения</span>
+                  <strong id="speedtestServerName">Автоматически</strong>
+                  <small id="speedtestServerMeta">Выберу сервер с минимальным ping</small>
+                </div>
+              </div>
+              <select class="select speedtest-select" id="speedtestEndpoint" aria-label="Сервер измерения скорости"></select>
+            </div>
+
+            <div class="speedtest-metrics">
+              <div class="speedtest-metric ping">
+                <span>Ping</span>
+                <strong id="speedtestPing">—</strong>
+                <small id="speedtestJitter">мс · jitter —</small>
+              </div>
+              <div class="speedtest-metric down">
+                <span>Загрузка</span>
+                <strong id="speedtestDownload">—</strong>
+                <small>Мбит/с</small>
+              </div>
+              <div class="speedtest-metric up">
+                <span>Отдача</span>
+                <strong id="speedtestUpload">—</strong>
+                <small>Мбит/с</small>
+              </div>
+            </div>
+
+            <div class="speedtest-progress" id="speedtestProgress" hidden>
+              <div class="speedtest-progress-head">
+                <span id="speedtestStage">Подготовка…</span>
+                <b id="speedtestPercent">0%</b>
+              </div>
+              <div class="speedtest-track"><span id="speedtestProgressBar"></span></div>
+            </div>
+
+            <div class="speedtest-actions">
+              <button class="btn primary" id="speedtestStart">Измерить скорость</button>
+              <button class="btn danger" id="speedtestCancel" hidden>Отменить</button>
+              <span class="small">Только по нажатию · до 6 секунд на направление</span>
+            </div>
+            <p class="speedtest-note" id="speedtestNote">
+              Тест расходует трафик: ориентировочно до 48 МБ на загрузку и 24 МБ на отдачу. Скачанные данные не записываются на диск.
+            </p>
+          </div>
         </section>
 
         <!-- Настройки -->
@@ -300,6 +360,20 @@
           <div class="page-head">
             <h1>Настройки</h1>
             <p>Автозапуск и диагностика определения VPN.</p>
+          </div>
+          <div class="card updates-card">
+            <div class="updates-icon">
+              <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+            </div>
+            <div class="updates-copy">
+              <h2>Обновления NetGuardian</h2>
+              <p>Установлена версия <b id="appVersion">—</b></p>
+              <div class="small">Откроем официальную страницу релизов, где можно сравнить версию и скачать новый установщик.</div>
+            </div>
+            <button class="btn primary" id="checkUpdates">
+              <svg viewBox="0 0 24 24"><path d="M14 5h5v5M10 14 19 5M19 14v5H5V5h5"/></svg>
+              Проверить обновления
+            </button>
           </div>
           <div class="card">
             <div class="setting">
